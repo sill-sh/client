@@ -19,6 +19,12 @@ on:
       tag:
         description: Tag to build
         required: true
+      replace:
+        description: >-
+          Replace the assets of an existing release. Publishes different bytes under a
+          version someone may already have installed.
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -115,6 +121,28 @@ jobs:
           # cheap and the failure would be obscure.
           sha256sum ./*.tar.gz | sed 's| \./| |' > SHA256SUMS
           cat SHA256SUMS
+
+      # A published version must keep meaning one thing. Re-running this workflow for a
+      # tag that already has assets replaces them, so anyone who installed in between has
+      # different bytes under the same version string — and the checksums they verified
+      # against no longer match what the release serves. Rust builds are not reproducible
+      # by default, so a rebuild is genuinely different, not merely re-uploaded.
+      #
+      # This is not hypothetical: it happened once, dispatching a run to test the tap
+      # automation, which is why the guard exists.
+      - name: Refuse to replace a published release
+        if: ${{ !inputs.replace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          count="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY"                      --json assets --jq '.assets | length' 2>/dev/null || echo 0)"
+          if [ "$count" -gt 0 ]; then
+            echo "::error::$TAG already publishes $count assets. Cut a new version rather"
+            echo "::error::than replacing them. Re-run with replace=true only if you are"
+            echo "::error::certain nobody has installed this version."
+            exit 1
+          fi
 
       - uses: softprops/action-gh-release@v2
         with:
