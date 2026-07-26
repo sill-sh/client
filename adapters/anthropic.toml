@@ -1,0 +1,34 @@
+# Anthropic — Class 1 (base-URL override via ANTHROPIC_BASE_URL)
+#
+# Auth shape confirmed by interception during M0, both the Python and Node SDKs:
+#   x-api-key: <key>          <- no scheme prefix
+#
+# The absent scheme is the important part. Anthropic reads the key bare, so an adapter
+# that added `Bearer` would produce a 401 that reads as a bad credential rather than a
+# bad adapter — the debugging spiral §4.6 exists to prevent.
+
+schema_version = 1
+
+[adapter.anthropic]
+upstream = "api.anthropic.com"
+description = "Anthropic Messages API"
+class = 1
+
+# `anthropic-version` is required by the API and is not an auth header; forward it
+# verbatim so header normalisation cannot drop it.
+#
+# Keep adapter-level keys above the sub-tables below. TOML scopes every key that follows
+# a `[table]` header into that table, so a `preserve_headers` written after
+# `[adapter.anthropic.response]` becomes a response field and fails to parse.
+preserve_headers = ["anthropic-version", "anthropic-beta"]
+
+[[adapter.anthropic.auth]]
+location = "header"
+name = "x-api-key"
+# scheme deliberately absent
+
+[adapter.anthropic.response]
+redact = []
+# Messages streams via SSE. The redactor holds back `longest_credential - 1` bytes at
+# each boundary rather than refusing to stream, so token-by-token delivery survives.
+streaming = "redact"

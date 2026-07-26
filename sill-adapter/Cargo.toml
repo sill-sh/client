@@ -1,0 +1,24 @@
+[package]
+name = "sill-adapter"
+version = "0.1.0"
+description = "The Sill adapter format: where a credential lives in a request, and what must never come back out."
+license = "MIT"
+readme = "README.md"
+homepage = "https://sill.sh"
+documentation = "https://docs.rs/sill-adapter"
+keywords = ["credentials", "secrets", "proxy", "agents", "redaction"]
+categories = ["config", "authentication"]
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository = "https://github.com/sill-sh/client"
+
+# The integration test reads ../adapters, which is outside the package. Keeping it out of
+# the published archive means `cargo test` on a downloaded crate does not fail on a path
+# that only exists in the repository.
+include = ["src/**/*", "README.md", "LICENSE"]
+
+[dependencies]
+serde = { workspace = true }
+toml = { workspace = true }
+thiserror = { workspace = true }

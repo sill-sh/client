@@ -1,0 +1,25 @@
+# The public tree is its own workspace.
+#
+# It has to build on its own: `sill-sh/client` is where the CLI and the compatibility
+# matrix are published, and a repository that cannot be cloned and built is not really
+# public. The relay depends on `sill-adapter` across the boundary by path, which works
+# without either tree being a member of the other's workspace.
+
+[workspace]
+resolver = "3"
+members = ["sill-adapter", "sill-cli"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.85"
+authors = ["Sill"]
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+thiserror = "2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

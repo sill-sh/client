@@ -1,0 +1,6 @@
+# Python-side probe targets. Pinned exactly: a rerun should measure the tool under
+# test, not a dependency bump. Regenerate deliberately, and note it in COMPATIBILITY.md.
+anthropic==0.120.0
+httpx==0.28.1
+openai==2.48.0
+requests==2.34.2

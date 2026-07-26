@@ -1,0 +1,26 @@
+# OpenAI — Class 1 (base-URL override via OPENAI_BASE_URL)
+#
+# Auth shape confirmed by interception during M0, both the Python and Node SDKs:
+#   Authorization: Bearer <key>
+#
+# Note the base URL carries a path prefix. `OPENAI_BASE_URL` must be set to
+# `https://relay.sill.sh/v1`, not the bare host, or the SDK appends `/v1` to nothing.
+
+schema_version = 1
+
+[adapter.openai]
+upstream = "api.openai.com"
+description = "OpenAI API"
+class = 1
+
+[[adapter.openai.auth]]
+location = "header"
+name = "authorization"
+scheme = "Bearer"
+
+[adapter.openai.response]
+# Value redaction covers the substituted key wherever it is echoed. No slot redaction is
+# declared because no OpenAI response is known to return credential material, and
+# declaring a path we have not observed would imply a verification that has not happened.
+redact = []
+streaming = "redact"

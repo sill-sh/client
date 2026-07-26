@@ -1,0 +1,177 @@
+# Build `sill` for every platform an agent sandbox or a developer machine might be, and
+# attach the binaries to the release.
+#
+# This workflow lives in the public tree because that is where releases have to be: the
+# install script pipes into a shell from an unauthenticated `curl`, so the assets it
+# fetches must be downloadable without a token.
+#
+# Native runners per architecture rather than cross-compilation. Cross-linking aarch64
+# Linux from x86 is a solved problem but a fiddly one, and a release that silently ships a
+# broken binary for one architecture is worse than a slower matrix.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to build
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-14
+          - target: x86_64-apple-darwin
+            runner: macos-14
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      # The catalogue is compiled in, so a build that passes its own tests is a binary
+      # whose classifications are the ones we measured.
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Build
+        run: cargo build --release --locked -p sill --target ${{ matrix.target }}
+
+      - name: Package
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME:-${{ inputs.tag }}}"
+          name="sill-${version}-${{ matrix.target }}"
+          mkdir -p "dist/${name}"
+          cp "target/${{ matrix.target }}/release/sill" "dist/${name}/sill"
+          cp LICENSE README.md "dist/${name}/" 2>/dev/null || true
+          tar -C "dist/${name}" -czf "dist/${name}.tar.gz" sill
+          echo "archive=dist/${name}.tar.gz" >> "$GITHUB_OUTPUT"
+
+      # Verify the thing we are about to publish actually runs on the machine that built
+      # it. A binary that builds and does not start is the failure a release exists to
+      # prevent, and it costs one second to rule out.
+      - name: Smoke test the built binary
+        if: matrix.target == 'aarch64-apple-darwin' || matrix.target == 'x86_64-unknown-linux-gnu' || matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          ./target/${{ matrix.target }}/release/sill --version
+          ./target/${{ matrix.target }}/release/sill catalog
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ steps.package.outputs.archive }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      # One SHA256SUMS covering every asset. The install script verifies against it before
+      # extracting anything, so this file is the integrity story for `curl … | sh`.
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          cd artifacts
+          sha256sum *.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name || inputs.tag }}
+          files: |
+            artifacts/*.tar.gz
+            artifacts/SHA256SUMS
+          generate_release_notes: true
+
+      - uses: actions/checkout@v4
+        with:
+          path: source
+
+      # Fill the formula's placeholders from the checksums just published and push it to
+      # the tap. Doing it here rather than by hand is the point: a formula whose sha256
+      # was pasted in is a formula that is wrong the first time someone forgets.
+      #
+      # Needs a token with write access to sill-sh/homebrew-tap, since GITHUB_TOKEN is
+      # scoped to this repository. Without it the release still succeeds and the tap is
+      # simply left alone — a missing tap update should not fail a release that is already
+      # published and correct.
+      - name: Update the Homebrew tap
+        env:
+          TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAP_TOKEN:-}" ]; then
+            echo "::notice::TAP_TOKEN is not set; skipping the Homebrew tap update."
+            exit 0
+          fi
+
+          version="${GITHUB_REF_NAME#v}"
+          formula="source/install/sill.rb"
+
+          sha_for() {
+            awk -v want="sill-v${version}-$1.tar.gz" \
+              '{ n=$2; sub(/^\*/,"",n); if (n==want) { print $1; exit } }' artifacts/SHA256SUMS
+          }
+
+          for target in aarch64-apple-darwin x86_64-apple-darwin \
+                        x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+            sum="$(sha_for "$target")"
+            [ -n "$sum" ] || { echo "::error::no checksum for $target"; exit 1; }
+            key="PLACEHOLDER_SHA256_$(printf '%s' "$target" | tr 'a-z-' 'A-Z_')"
+            sed -i "s/${key}/${sum}/" "$formula"
+          done
+          sed -i "s/^  version \".*\"/  version \"${version}\"/" "$formula"
+
+          # A placeholder reaching the tap would make `brew install` fail on a checksum
+          # mismatch, which is a confusing way to learn this step is broken.
+          #
+          # Matched against `sha256 "PLACEHOLDER` rather than the bare word: the formula's
+          # own comment names the placeholders, and a looser grep fails every release on
+          # its own documentation. It did, the first time this was tried.
+          if grep -q 'sha256 "PLACEHOLDER' "$formula"; then
+            echo "::error::a placeholder survived substitution"
+            grep -n 'sha256 "PLACEHOLDER' "$formula"
+            exit 1
+          fi
+
+          git clone --depth 1 \
+            "https://x-access-token:${TAP_TOKEN}@github.com/sill-sh/homebrew-tap.git" tap
+          mkdir -p tap/Formula
+          cp "$formula" tap/Formula/sill.rb
+          cd tap
+          git config user.name "sill release"
+          git config user.email "noreply@sill.sh"
+          git add Formula/sill.rb
+          git diff --cached --quiet && { echo "tap already current"; exit 0; }
+          git commit -m "sill ${version}"
+          git push

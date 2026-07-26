@@ -1,0 +1,13 @@
+{
+  "name": "sill-verification-harness",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Node-side probe targets for the compatibility harness. Versions are pinned exactly: a rerun should measure the tool under test, not a dependency bump.",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/sdk": "0.115.0",
+    "openai": "6.49.0",
+    "undici": "8.9.0"
+  }
+}

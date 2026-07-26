@@ -1,0 +1,49 @@
+# Fly.io — Class 1, but four endpoints rather than one.
+#
+# M0 found that the variable named in the brief, FLY_API_HOSTNAME, does not exist in
+# flyctl. The real keys are below (superfly/flyctl internal/config/config.go:22-25):
+#
+#   FLY_API_BASE_URL        https://api.fly.io              GraphQL / control plane
+#   FLY_FLAPS_BASE_URL      https://api.machines.dev        Machines API — the deploy path
+#   FLY_METRICS_BASE_URL    https://flyctl-metrics.fly.dev  telemetry
+#   FLY_SYNTHETICS_BASE_URL                                 monitoring
+#
+# A deploy is therefore not one upstream. Both adapters below are required for the M1
+# acceptance criterion; the image push uses FLY_REGISTRY_HOST and Docker registry auth,
+# which is a different mechanism and is out of scope for M1 (see DECISIONS.md D3).
+#
+# flyctl also contacts clientsdk.launchdarkly.com on startup for feature flags. It is not
+# brokered, but it must be reachable or flyctl stalls behind an egress allowlist.
+
+schema_version = 1
+
+[adapter.fly-api]
+upstream = "api.fly.io"
+description = "Fly.io GraphQL control plane"
+class = 1
+
+# Confirmed by interception during M0: flyctl sends `Authorization: Bearer <token>`.
+[[adapter.fly-api.auth]]
+location = "header"
+name = "authorization"
+scheme = "Bearer"
+
+[adapter.fly-api.response]
+redact = []
+streaming = "redact"
+
+[adapter.fly-flaps]
+upstream = "api.machines.dev"
+description = "Fly.io Machines API (Flaps) — the deploy path"
+class = 1
+
+[[adapter.fly-flaps.auth]]
+location = "header"
+name = "authorization"
+scheme = "Bearer"
+
+[adapter.fly-flaps.response]
+# Not yet exercised against a live deploy — M0 reached api.fly.io via `auth whoami`, which
+# is a GraphQL call. Confirm the auth shape here before relying on this adapter.
+redact = []
+streaming = "redact"

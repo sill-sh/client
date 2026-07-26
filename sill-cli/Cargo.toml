@@ -1,0 +1,28 @@
+[package]
+name = "sill"
+version = "0.1.0"
+description = "Find out which of your CLIs leak credentials into an agent's context, and which can be brokered. Runs standalone, no account."
+license = "MIT"
+readme = "README.md"
+homepage = "https://sill.sh"
+repository = "https://github.com/sill-sh/client"
+keywords = ["credentials", "secrets", "proxy", "agents", "cli"]
+categories = ["command-line-utilities", "authentication"]
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+include = ["src/**/*", "compatibility/**/*", "README.md", "LICENSE"]
+
+[[bin]]
+name = "sill"
+path = "src/main.rs"
+
+[dependencies]
+sill-adapter = { path = "../sill-adapter", version = "0.1.0" }
+
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+serde = { workspace = true }
+toml = { workspace = true }
+ureq = { version = "3", default-features = false, features = ["rustls"] }

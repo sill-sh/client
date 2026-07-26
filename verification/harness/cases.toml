@@ -1,0 +1,217 @@
+# Probe definitions. One table per tool.
+#
+# Every credential here is a placeholder. Probes are expected to end in 401 — the point
+# is to observe how the request was *transported*, not whether it was authorized. Where
+# a tool validates token format locally, the placeholder mimics the format closely
+# enough to get past that check and onto the network.
+#
+# Fields:
+#   upstream_hosts   hosts that count as "reached the real API"
+#   ca_vars          CA-bundle env vars to try, in the order the tool is likely to read
+#   base_url_vars    endpoint overrides; {port} is substituted with the local listener
+#   extra_proxy_env  vars needed before the stack reads proxy config at all
+#   env              always applied — auth placeholders, non-interactive flags
+
+# --- Class 1 candidates: documented endpoint overrides ------------------------------
+
+[[tool]]
+id = "flyctl"
+name = "flyctl"
+lang = "go"
+tls_stack = "go crypto/x509"
+version_cmd = ["flyctl", "version"]
+probe_cmd = ["flyctl", "auth", "whoami"]
+upstream_hosts = ["api.fly.io"]
+env = { FLY_API_TOKEN = "ref_probe_flyctl", FLY_NO_UPDATE_CHECK = "1" }
+ca_vars = ["SSL_CERT_FILE", "SSL_CERT_DIR"]
+# FLY_API_HOSTNAME does not exist in flyctl. The real key is FLY_API_BASE_URL
+# (internal/config/config.go:22). flyctl splits its surface across four endpoints, each
+# separately overridable — a deploy is not one upstream:
+#   FLY_API_BASE_URL        https://api.fly.io            GraphQL / control
+#   FLY_FLAPS_BASE_URL      https://api.machines.dev      Machines API, the deploy path
+#   FLY_METRICS_BASE_URL    https://flyctl-metrics.fly.dev
+#   FLY_SYNTHETICS_BASE_URL
+# Only the first is exercised here because `auth whoami` is a GraphQL call; the others
+# are confirmed from source and need a machines-level probe to confirm empirically.
+base_url_vars = [{ var = "FLY_API_BASE_URL", template = "http://localhost:{port}" }]
+
+[[tool]]
+id = "gh"
+name = "GitHub CLI"
+lang = "go"
+tls_stack = "go crypto/x509"
+version_cmd = ["gh", "--version"]
+probe_cmd = ["gh", "api", "user"]
+upstream_hosts = ["api.github.com"]
+env = { GH_TOKEN = "ref_probe_gh", GH_NO_UPDATE_CHECKER = "1", GH_PROMPT_DISABLED = "1" }
+ca_vars = ["SSL_CERT_FILE", "SSL_CERT_DIR"]
+base_url_vars = [{ var = "GH_HOST", template = "localhost:{port}" }]
+
+[[tool]]
+id = "openai-py"
+name = "OpenAI SDK (Python)"
+lang = "python"
+tls_stack = "httpx + certifi"
+probe_cmd = [".venv/bin/python", "probes/sdk_probe.py", "openai"]
+upstream_hosts = ["api.openai.com"]
+env = { OPENAI_API_KEY = "ref_probe_openai" }
+ca_vars = ["SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"]
+base_url_vars = [{ var = "OPENAI_BASE_URL", template = "http://localhost:{port}/v1" }]
+
+[[tool]]
+id = "anthropic-py"
+name = "Anthropic SDK (Python)"
+lang = "python"
+tls_stack = "httpx + certifi"
+probe_cmd = [".venv/bin/python", "probes/sdk_probe.py", "anthropic"]
+upstream_hosts = ["api.anthropic.com"]
+env = { ANTHROPIC_API_KEY = "ref_probe_anthropic" }
+ca_vars = ["SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"]
+base_url_vars = [{ var = "ANTHROPIC_BASE_URL", template = "http://localhost:{port}" }]
+
+[[tool]]
+id = "openai-node"
+name = "OpenAI SDK (Node)"
+lang = "node"
+tls_stack = "undici / global fetch"
+probe_cmd = ["node", "probes/sdk_probe.mjs", "openai"]
+upstream_hosts = ["api.openai.com"]
+env = { OPENAI_API_KEY = "ref_probe_openai" }
+ca_vars = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"]
+extra_proxy_env = { NODE_USE_ENV_PROXY = "1" }
+base_url_vars = [{ var = "OPENAI_BASE_URL", template = "http://localhost:{port}/v1" }]
+
+[[tool]]
+id = "anthropic-node"
+name = "Anthropic SDK (Node)"
+lang = "node"
+tls_stack = "undici / global fetch"
+probe_cmd = ["node", "probes/sdk_probe.mjs", "anthropic"]
+upstream_hosts = ["api.anthropic.com"]
+env = { ANTHROPIC_API_KEY = "ref_probe_anthropic" }
+ca_vars = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"]
+extra_proxy_env = { NODE_USE_ENV_PROXY = "1" }
+base_url_vars = [{ var = "ANTHROPIC_BASE_URL", template = "http://localhost:{port}" }]
+
+[[tool]]
+id = "wrangler"
+name = "Wrangler (Cloudflare)"
+lang = "node"
+tls_stack = "undici / global fetch"
+version_cmd = ["wrangler", "--version"]
+probe_cmd = ["wrangler", "whoami"]
+upstream_hosts = ["api.cloudflare.com"]
+env = { CLOUDFLARE_API_TOKEN = "ref_probe_cloudflare", WRANGLER_SEND_METRICS = "false" }
+ca_vars = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"]
+extra_proxy_env = { NODE_USE_ENV_PROXY = "1" }
+# The default already carries a path prefix, so an override must supply one too:
+#   getCloudflareApiBaseUrlFromEnv() ?? `https://api...cloudflare.com/client/v4`
+# Deprecated alias: CF_API_BASE_URL.
+base_url_vars = [{ var = "CLOUDFLARE_API_BASE_URL", template = "http://localhost:{port}/client/v4" }]
+
+[[tool]]
+id = "sentry-cli"
+name = "Sentry CLI"
+lang = "rust"
+tls_stack = "libcurl (system on macOS, static curl+openssl elsewhere)"
+version_cmd = ["sentry-cli", "--version"]
+probe_cmd = ["sentry-cli", "organizations", "list"]
+upstream_hosts = ["sentry.io"]
+env = { SENTRY_AUTH_TOKEN = "ref_probe_sentry" }
+ca_vars = ["CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR"]
+base_url_vars = [{ var = "SENTRY_URL", template = "http://localhost:{port}" }]
+
+# --- Class 2 candidates: no endpoint override, CA injection is the lever ------------
+
+[[tool]]
+id = "railway"
+name = "Railway CLI"
+lang = "rust"
+tls_stack = "rustls + rustls-tls-native-roots and webpki-roots (additive)"
+version_cmd = ["railway", "--version"]
+probe_cmd = ["railway", "whoami"]
+upstream_hosts = ["backboard.railway.com"]
+env = { RAILWAY_API_TOKEN = "ref_probe_railway" }
+ca_vars = ["SSL_CERT_FILE", "SSL_CERT_DIR"]
+base_url_vars = []
+
+[[tool]]
+id = "vercel"
+name = "Vercel CLI"
+lang = "node"
+tls_stack = "undici / global fetch"
+version_cmd = ["vercel", "--version"]
+probe_cmd = ["vercel", "whoami", "--token", "ref_probe_vercel"]
+upstream_hosts = ["api.vercel.com"]
+env = { VERCEL_TELEMETRY_DISABLED = "1" }
+ca_vars = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"]
+extra_proxy_env = { NODE_USE_ENV_PROXY = "1" }
+base_url_vars = []
+notes = """\
+Verdict is runtime-dependent and this harness reports whatever Node it ran under. \
+Measured: Class 2 via NODE_EXTRA_CA_CERTS on Node 22.23.1 and 24.18.0; Class 3 on Node \
+26.5.0, where it fails closed with `TypeError: fetch failed` and nothing reaches the \
+proxy. Cause is version skew — the CLI builds a dispatcher from its bundled undici 6.28 \
+and passes it to globalThis.fetch, which is undici v7 on Node >= 26. Check the Node \
+version before trusting this row."""
+
+[[tool]]
+id = "supabase"
+name = "Supabase CLI"
+lang = "go"
+tls_stack = "go crypto/x509"
+version_cmd = ["supabase", "--version"]
+probe_cmd = ["supabase", "projects", "list"]
+upstream_hosts = ["api.supabase.com"]
+# The CLI rejects a token that does not look like `sbp_<40 hex>` before it ever opens a
+# socket, which would produce a false "no network" result. So the shape is required — but
+# a token-shaped literal is not something to commit. `env_shaped` names a generator and
+# `probe.py` builds the value at runtime, which keeps secret scanners quiet and keeps the
+# repository from teaching contributors a bad habit.
+env_shaped = { SUPABASE_ACCESS_TOKEN = "sbp_hex40" }
+ca_vars = ["SSL_CERT_FILE", "SSL_CERT_DIR"]
+base_url_vars = []
+
+# --- Baseline stacks: not products, but they anchor the archetype rows in §3.1 -------
+
+[[tool]]
+id = "python-httpx"
+name = "python / httpx (baseline)"
+lang = "python"
+tls_stack = "httpx + certifi"
+probe_cmd = [".venv/bin/python", "probes/sdk_probe.py", "httpx"]
+upstream_hosts = ["api.github.com"]
+ca_vars = ["SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"]
+base_url_vars = []
+
+[[tool]]
+id = "python-requests"
+name = "python / requests (baseline)"
+lang = "python"
+tls_stack = "requests + certifi"
+probe_cmd = [".venv/bin/python", "probes/sdk_probe.py", "requests"]
+upstream_hosts = ["api.github.com"]
+ca_vars = ["REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR"]
+base_url_vars = []
+
+[[tool]]
+id = "node-fetch"
+name = "node / undici fetch (baseline)"
+lang = "node"
+tls_stack = "undici / global fetch"
+probe_cmd = ["node", "probes/sdk_probe.mjs", "fetch"]
+upstream_hosts = ["api.github.com"]
+ca_vars = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"]
+extra_proxy_env = { NODE_USE_ENV_PROXY = "1" }
+base_url_vars = []
+
+[[tool]]
+id = "curl"
+name = "curl (baseline)"
+lang = "c"
+tls_stack = "libcurl + platform TLS"
+version_cmd = ["curl", "--version"]
+probe_cmd = ["curl", "-sS", "--max-time", "20", "https://api.github.com/meta"]
+upstream_hosts = ["api.github.com"]
+ca_vars = ["CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR"]
+base_url_vars = []

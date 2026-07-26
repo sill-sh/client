@@ -1,0 +1,191 @@
+# The compatibility catalogue — what `sill doctor` knows.
+#
+# This is the machine-readable form of COMPATIBILITY.md, and the two must agree. Every
+# `class` here was measured by the harness in ../verification, not read from a vendor's
+# documentation: M0 found a documented flyctl variable that does not exist, so
+# documentation is a hypothesis and the proxy log is the evidence.
+#
+# Class is not a fixed property of a tool. It depends on the TLS stack *and* on the
+# runtime underneath it — the Vercel row below is Class 2 on Node 24 and Class 3 on Node
+# 26 — and on the platform, because Go delegates verification to Security.framework on
+# macOS. `override` blocks encode that.
+#
+# Fields:
+#   class            1 base-URL override · 2 CA injection · 3 bypass the CLI
+#   base_url_vars    endpoint overrides. `template` because the shape differs per tool:
+#                    some take a full URL, some a bare host, and Wrangler's must carry a
+#                    path prefix. `carries_session = false` marks an override that has
+#                    nowhere to put the session credential — see D8.
+#   ca_vars          CA-bundle variables this tool actually reads
+#   proxy_env        extra variables needed before the stack reads proxy config at all
+#   bypass_upstream  where to call directly when the tool cannot be brokered
+#   verified         the version the measurement was taken against
+
+schema_version = 1
+
+# --- Class 1: a documented endpoint override -----------------------------------------
+
+[[tool]]
+id = "flyctl"
+name = "flyctl"
+binary = "flyctl"
+runtime = "go"
+class = 1
+verified = "0.4.74"
+base_url_vars = [{ var = "FLY_API_BASE_URL", template = "{endpoint}/s/{session}" }]
+token_var = "FLY_API_TOKEN"
+bypass_upstream = "api.fly.io"
+note = """\
+A deploy is not one upstream. FLY_API_BASE_URL covers GraphQL; the Machines API needs \
+FLY_FLAPS_BASE_URL (api.machines.dev), and the image push uses FLY_REGISTRY_HOST with \
+Docker registry auth, which Sill does not broker. flyctl also contacts \
+clientsdk.launchdarkly.com on startup — allow it or flyctl stalls."""
+
+[[tool]]
+id = "gh"
+name = "GitHub CLI"
+binary = "gh"
+runtime = "go"
+class = 1
+verified = "2.87.3"
+ca_vars = ["SSL_CERT_FILE", "SSL_CERT_DIR"]
+# GH_HOST takes a hostname, not a URL, so there is nowhere to put the session. The
+# override works — M0 confirmed it redirects — but it cannot carry the second factor, so
+# `doctor` routes gh through the proxy instead.
+base_url_vars = [{ var = "GH_HOST", template = "{host}", carries_session = false }]
+token_var = "GH_TOKEN"
+bypass_upstream = "api.github.com"
+
+[[tool]]
+id = "wrangler"
+name = "Wrangler"
+binary = "wrangler"
+runtime = "node"
+class = 1
+verified = "4.114.0"
+base_url_vars = [{ var = "CLOUDFLARE_API_BASE_URL", template = "{endpoint}/s/{session}/client/v4" }]
+token_var = "CLOUDFLARE_API_TOKEN"
+ca_vars = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"]
+bypass_upstream = "api.cloudflare.com"
+note = """\
+The default carries a path prefix, so an override must too: set the base URL to \
+…/client/v4, not the bare host. CF_API_BASE_URL still works as a deprecated alias."""
+
+[[tool]]
+id = "sentry-cli"
+name = "Sentry CLI"
+binary = "sentry-cli"
+runtime = "libcurl"
+class = 1
+verified = "3.6.2"
+base_url_vars = [{ var = "SENTRY_URL", template = "{endpoint}/s/{session}" }]
+token_var = "SENTRY_AUTH_TOKEN"
+ca_vars = ["CURL_CA_BUNDLE", "SSL_CERT_FILE"]
+bypass_upstream = "sentry.io"
+note = """\
+Rust source, but the transport is libcurl rather than reqwest — system libcurl on macOS \
+(so the keychain applies) and static curl+OpenSSL elsewhere."""
+
+# --- Class 2: no override, CA injection is the lever ---------------------------------
+
+[[tool]]
+id = "railway"
+name = "Railway CLI"
+binary = "railway"
+runtime = "rust"
+class = 2
+verified = "5.26.1"
+ca_vars = ["SSL_CERT_FILE"]
+token_var = "RAILWAY_API_TOKEN"
+bypass_upstream = "backboard.railway.com"
+note = """\
+No base-URL override exists: RAILWAY_ENV picks among three hardcoded hosts and cannot be \
+pointed elsewhere. reqwest is built with both webpki and native roots and merges them, so \
+SSL_CERT_FILE adds to the trust set rather than replacing it."""
+
+[[tool]]
+id = "supabase"
+name = "Supabase CLI"
+binary = "supabase"
+runtime = "bun"
+class = 2
+verified = "2.109.1"
+ca_vars = ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"]
+token_var = "SUPABASE_ACCESS_TOKEN"
+bypass_upstream = "api.supabase.com"
+note = """\
+Shipped as a Bun binary, not Go — which is why SSL_CERT_FILE works here on macOS where it \
+does nothing for a Go CLI. Also posts to eu.i.posthog.com."""
+
+[[tool]]
+id = "vercel"
+name = "Vercel CLI"
+binary = "vercel"
+runtime = "node"
+class = 2
+verified = "57.0.0"
+ca_vars = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"]
+proxy_env = { NODE_USE_ENV_PROXY = "1" }
+bypass_upstream = "api.vercel.com"
+
+# Measured: intercepted on Node 22.23.1 and 24.18.0, dead on 26.5.0.
+[[tool.override]]
+runtime_at_least = 25
+class = 3
+reason = """\
+Vercel builds its proxy dispatcher from a bundled undici 6 and hands it to globalThis.fetch, \
+which is undici 7 on Node 25+. No socket is opened and every request fails with \
+`TypeError: fetch failed`. It fails closed rather than leaking, but it fails."""
+
+# --- Runtimes, so a tool we do not know can still be classified ----------------------
+
+[[runtime_profile]]
+id = "node"
+name = "Node / undici"
+ca_vars = ["NODE_EXTRA_CA_CERTS"]
+proxy_env = { NODE_USE_ENV_PROXY = "1" }
+note = """\
+undici — which backs global fetch — ignores HTTPS_PROXY on its own. Node 24 added \
+NODE_USE_ENV_PROXY, which fixes it with no code change. Below Node 24 the application \
+needs an explicit ProxyAgent and no environment variable will do it."""
+
+[[runtime_profile]]
+id = "python-httpx"
+name = "Python / httpx"
+ca_vars = ["SSL_CERT_FILE"]
+note = "Reads SSL_CERT_FILE only. REQUESTS_CA_BUNDLE and CURL_CA_BUNDLE do nothing here."
+
+[[runtime_profile]]
+id = "python-requests"
+name = "Python / requests"
+ca_vars = ["REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"]
+note = "Reads neither SSL_CERT_FILE nor SSL_CERT_DIR — disjoint from httpx."
+
+[[runtime_profile]]
+id = "go"
+name = "Go / crypto-x509"
+ca_vars = ["SSL_CERT_FILE", "SSL_CERT_DIR"]
+# Measured. Not a configuration problem — there is no variable that works.
+ca_unavailable_on = ["macos"]
+note = """\
+On Linux these work. On macOS neither does: verification is delegated to \
+Security.framework and crypto/x509 has no default SSL_CERT_{FILE,DIR} paths \
+(golang/go#37907). Prefer a base-URL override, or bypass."""
+
+[[runtime_profile]]
+id = "rust"
+name = "Rust / rustls"
+ca_vars = ["SSL_CERT_FILE"]
+note = """\
+With rustls-tls-native-roots, SSL_CERT_FILE is read on every platform including macOS. \
+With only bundled webpki-roots the binary cannot be intercepted at all."""
+
+[[runtime_profile]]
+id = "bun"
+name = "Bun"
+ca_vars = ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"]
+
+[[runtime_profile]]
+id = "libcurl"
+name = "libcurl"
+ca_vars = ["CURL_CA_BUNDLE", "SSL_CERT_FILE"]

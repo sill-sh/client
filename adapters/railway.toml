@@ -1,0 +1,41 @@
+# Railway — Class 2. The reason it is in M1.
+#
+# M0 resolved the disputed TLS stack: reqwest is built with both `rustls-tls`
+# (= webpki-roots) and `rustls-tls-native-roots`, and reqwest merges the two root sets
+# additively, while rustls-native-certs 0.8.1 reads SSL_CERT_FILE on every platform.
+# Confirmed against a live proxy — Railway is Class 2, not Class 3, and needs no bypass.
+#
+# It is also the only M1 provider with **no base-URL override**. RAILWAY_ENV selects among
+# three hardcoded hosts and cannot be pointed at relay.sill.sh, so Railway is the provider
+# that exercises the HTTPS_PROXY + CA injection path end to end. Without it M1 would ship
+# with half the substitution surface untested.
+#
+# Reach it with:
+#   HTTPS_PROXY=http://relay.sill.sh:<port>
+#   SSL_CERT_FILE=<the PEM `sill ca` writes>
+
+schema_version = 1
+
+[adapter.railway]
+upstream = "backboard.railway.com"
+description = "Railway Backboard GraphQL"
+class = 2
+
+# Confirmed by interception during M0: `authorization: Bearer <token>` to
+# POST /graphql/v2.
+[[adapter.railway.auth]]
+location = "header"
+name = "authorization"
+scheme = "Bearer"
+
+[adapter.railway.response]
+# Railway is GraphQL, so it answers 200 with an `errors` array rather than a 401 — an
+# echoed credential would arrive in a success response, not an error one. Value redaction
+# is format-agnostic and covers that.
+#
+# Slot redaction is not declared: Railway's token-minting mutations return credential
+# material, but the response shape has not been observed here and inventing a path would
+# imply a verification that has not happened. Confirm against a real
+# projectTokenCreate response before adding one.
+redact = []
+streaming = "redact"
