@@ -16,12 +16,24 @@ right instinct — `curl sill.sh` prints it, and the top of it lists everything 
 order. It never uses sudo, and it refuses to install a binary it cannot verify against the
 published checksums rather than skipping the check.
 
-**What that check is worth, stated plainly:** it proves the tarball matches the published
-`SHA256SUMS`, so a corrupted or swapped asset is caught. It does not prove the release is
-ours — the checksums come from the same GitHub release as the tarball, so anyone who can
-alter one can alter both. Closing that needs signed checksums or build provenance, and
-neither is in place yet. `cargo install sill` builds from published source if you would
-rather not take that on.
+**What those checks are worth, stated plainly.** The checksum proves the tarball matches
+the published `SHA256SUMS` — a corrupted or swapped asset is caught. On its own that does
+not prove the release is ours, since the checksums come from the same release as the
+tarball.
+
+The build attestation is what closes that. It is signed by GitHub's identity for the
+workflow that produced the artifact and recorded in a public transparency log, so it ties
+the file to this repository and that workflow rather than to a file published beside it.
+Checking it needs the GitHub CLI, so the installer attempts it when available and reports
+which of the two checks actually happened rather than implying both.
+
+```sh
+# Refuse to install unless provenance verifies.
+curl sill.sh | SILL_REQUIRE_PROVENANCE=1 sh
+
+# Or check any artifact by hand.
+gh attestation verify <tarball> --repo sill-sh/client
+```
 
 ```
 Environment
