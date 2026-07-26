@@ -23,6 +23,14 @@ on:
 permissions:
   contents: write
 
+# Resolved once, here, because the two sources are not interchangeable: on a tag push
+# `github.ref_name` is the tag, but on workflow_dispatch it is the *branch*, so a
+# `${GITHUB_REF_NAME:-inputs.tag}` fallback never fires and the run quietly builds
+# `sill-main-…` assets and pushes version "main" to the tap. `inputs.tag` is empty on a
+# tag push, so preferring it is correct in both directions.
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
   build:
     name: ${{ matrix.target }}
@@ -64,7 +72,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME:-${{ inputs.tag }}}"
+          version="$TAG"
           name="sill-${version}-${{ matrix.target }}"
           mkdir -p "dist/${name}"
           cp "target/${{ matrix.target }}/release/sill" "dist/${name}/sill"
@@ -102,12 +110,15 @@ jobs:
         run: |
           set -euo pipefail
           cd artifacts
-          sha256sum *.tar.gz > SHA256SUMS
+          # `./*` rather than `*`: a filename beginning with a dash would otherwise be
+          # read as an option. Asset names come from a matrix here, but the habit is
+          # cheap and the failure would be obscure.
+          sha256sum ./*.tar.gz | sed 's| \./| |' > SHA256SUMS
           cat SHA256SUMS
 
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name || inputs.tag }}
+          tag_name: ${{ env.TAG }}
           files: |
             artifacts/*.tar.gz
             artifacts/SHA256SUMS
@@ -135,7 +146,7 @@ jobs:
             exit 0
           fi
 
-          version="${GITHUB_REF_NAME#v}"
+          version="${TAG#v}"
           formula="source/install/sill.rb"
 
           sha_for() {
