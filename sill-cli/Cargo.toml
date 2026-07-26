@@ -1,6 +1,6 @@
 [package]
 name = "sill"
-version = "0.1.0"
+version = "0.1.1"
 description = "Find out which of your CLIs leak credentials into an agent's context, and which can be brokered. Runs standalone, no account."
 license = "MIT"
 readme = "README.md"

@@ -28,6 +28,10 @@ on:
 
 permissions:
   contents: write
+  # Provenance. `id-token` mints the OIDC token that proves this workflow ran; without
+  # both of these the attestation step fails at the end of a build that otherwise worked.
+  id-token: write
+  attestations: write
 
 # Resolved once, here, because the two sources are not interchangeable: on a tag push
 # `github.ref_name` is the tag, but on workflow_dispatch it is the *branch*, so a
@@ -143,6 +147,23 @@ jobs:
             echo "::error::certain nobody has installed this version."
             exit 1
           fi
+
+      # Signed provenance for every asset.
+      #
+      # The checksum alone proves the tarball matches SHA256SUMS, and both come from the
+      # same release — so anyone who can alter one can alter both. An attestation is
+      # signed by GitHub's OIDC identity for this workflow and recorded in a public
+      # transparency log, which ties the artifact to *this repository and this workflow*
+      # rather than to a file published beside it.
+      #
+      # Chosen over cosign or minisign because there is no key to hold. A signing key
+      # stored as a repository secret in a project whose pitch is credential custody would
+      # be difficult to defend.
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            artifacts/*.tar.gz
+            artifacts/SHA256SUMS
 
       - uses: softprops/action-gh-release@v2
         with:

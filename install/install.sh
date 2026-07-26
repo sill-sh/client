@@ -15,6 +15,9 @@
 #   4. Verifies the tarball against SHA256SUMS *before* unpacking it. If neither
 #      sha256sum nor `shasum -a 256` exists, it stops rather than install something it
 #      could not check.
+#   4b. If the GitHub CLI is installed, also checks the build provenance attestation,
+#      which ties the file to the workflow that built it rather than to a checksum
+#      published beside it. Set SILL_REQUIRE_PROVENANCE=1 to make this mandatory.
 #   5. Unpacks the single `sill` binary into $SILL_INSTALL_DIR, default ~/.local/bin.
 #   6. Deletes the temporary directory, runs `sill --version` to confirm the binary
 #      works here, and tells you if the install directory is not on your PATH.
@@ -25,15 +28,19 @@
 #
 # What the checksum does and does not do
 #
-#   It proves the tarball you received is the one SHA256SUMS describes, so a corrupted
-#   download or a swapped asset is caught. It does not prove the release is ours:
-#   SHA256SUMS is fetched from the same GitHub release as the tarball, so anyone able to
-#   alter one can alter both.
+#   The checksum proves the tarball you received is the one SHA256SUMS describes, so a
+#   corrupted download or a swapped asset is caught. On its own it does not prove the
+#   release is ours: SHA256SUMS comes from the same GitHub release as the tarball, so
+#   anyone able to alter one can alter both.
 #
-#   That is the usual bar for `curl | sh` and it is worth saying rather than implying. The
-#   fix is a signature — signed checksums or build provenance — which is not in place yet.
-#   Until it is, `cargo install sill` builds from published source instead, and the source
-#   is at https://github.com/sill-sh/client.
+#   The provenance attestation is what closes that. It is signed by GitHub's identity for
+#   the workflow that built the artifact and recorded in a public transparency log, so it
+#   ties the file to this repository and that workflow rather than to a file sitting next
+#   to it. Checking it needs the GitHub CLI, which most machines do not have — so it is
+#   attempted when available and reported either way rather than skipped in silence.
+#
+#   You can always check by hand:
+#       gh attestation verify <tarball> --repo sill-sh/client
 #
 # Environment:
 #   SILL_VERSION      Install this version instead of the latest. "0.2.0" or "v0.2.0".
@@ -334,6 +341,33 @@ if [ "$expected" != "$actual" ]; then
 fi
 
 say "Checksum verified ($sha_tool)."
+
+# --- 5b. provenance, where it can be checked ---------------------------------------------
+#
+# Not fatal by default. `gh attestation verify` fails for several reasons that are not
+# tampering — no network, an old gh, a release predating attestations — and blocking an
+# install on those would trade a real failure for a hypothetical one. It says which of
+# the two checks actually happened rather than implying both. SILL_REQUIRE_PROVENANCE=1
+# inverts that for anyone who would rather not install than not know.
+
+if command -v gh >/dev/null 2>&1; then
+    if gh attestation verify "$work/$asset" --repo "$REPO" >/dev/null 2>&1; then
+        say "Provenance verified: built by $REPO in GitHub Actions."
+    elif [ "${SILL_REQUIRE_PROVENANCE:-0}" = 1 ]; then
+        err "provenance could not be verified for $asset, and SILL_REQUIRE_PROVENANCE is set."
+        err ""
+        err "This can mean the artifact was not built by $REPO. It can also mean gh could"
+        err "not reach GitHub, or this release predates build attestations. To see which:"
+        err "    gh attestation verify <file> --repo $REPO"
+        exit 1
+    else
+        say "Provenance not verified: gh could not check it. The checksum above did pass."
+    fi
+elif [ "${SILL_REQUIRE_PROVENANCE:-0}" = 1 ]; then
+    die "SILL_REQUIRE_PROVENANCE is set but the GitHub CLI is not installed, so provenance cannot be checked."
+else
+    say "Provenance not checked: the GitHub CLI is not installed. The checksum above did pass."
+fi
 
 # --- 6. unpack and install -----------------------------------------------------------
 
