@@ -4,7 +4,7 @@ Find out which of your CLIs can be brokered, and which will keep using their rea
 credential no matter what you configure.
 
 ```sh
-curl sill.sh | sh          # verifies a checksum before it installs anything
+curl -fsSL https://sill.sh/install.sh | sh
 brew install sill-sh/tap/sill
 cargo install sill
 ```
@@ -12,7 +12,7 @@ cargo install sill
 No account. No signup. `doctor` is useful on its own.
 
 If you would rather read the install script before piping it into a shell — which is the
-right instinct — `curl sill.sh` prints it, and the top of it lists everything it does in
+right instinct — `curl -fsSL https://sill.sh/install.sh` prints it, and the top of it lists everything it does in
 order. It never uses sudo, and it refuses to install a binary it cannot verify against the
 published checksums rather than skipping the check.
 
@@ -29,7 +29,7 @@ which of the two checks actually happened rather than implying both.
 
 ```sh
 # Refuse to install unless provenance verifies.
-curl sill.sh | SILL_REQUIRE_PROVENANCE=1 sh
+curl -fsSL https://sill.sh/install.sh | SILL_REQUIRE_PROVENANCE=1 sh
 
 # Or check any artifact by hand.
 gh attestation verify <tarball> --repo sill-sh/client

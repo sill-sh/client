@@ -51,10 +51,36 @@ impl Class {
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
     pub schema_version: u32,
+    /// The platforms the published matrix has a column for, and what each is worth.
+    #[serde(default, rename = "platform")]
+    pub platforms: Vec<Platform>,
     #[serde(default, rename = "tool")]
     pub tools: Vec<Tool>,
     #[serde(default, rename = "runtime_profile")]
     pub runtimes: Vec<RuntimeProfile>,
+}
+
+/// A column in the published matrix.
+///
+/// Carrying [`Evidence`] as data rather than prose is deliberate: the site renders what it
+/// is given, so a derived column cannot be presented as a measured one by omission.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Platform {
+    /// `macos`, `linux` — the vocabulary `detect::os()` uses.
+    pub id: String,
+    pub name: String,
+    pub evidence: Evidence,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Evidence {
+    /// The harness ran a real client here and the proxy log is the result.
+    Measured,
+    /// Concluded from the runtime profile and vendor source. Not run.
+    Derived,
 }
 
 #[derive(Debug, Clone, Deserialize)]

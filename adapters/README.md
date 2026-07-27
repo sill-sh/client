@@ -37,10 +37,17 @@ streaming = "redact"
 | `upstream` | yes | Bare hostname. No scheme, no path, no port |
 | `description` | no | Human-readable, shown in the dashboard |
 | `class` | no | Client class from the compatibility matrix. Informational — `doctor` uses it to explain a mechanism, never to choose one |
+| `protocol` | no | What the upstream speaks: `http` (default), `graphql`, `grpc`, `jsonrpc` |
 | `preserve_headers` | no | Headers to forward verbatim that normalisation might otherwise drop |
 
 `upstream` is a hostname because the client's own path is forwarded unchanged. Allowing a
 path here would create two places that can set one, and an ambiguity about which wins.
+
+`protocol` is a property of the API, not of any policy written against it — Railway's
+Backboard is GraphQL whether or not anyone has restricted what an agent may do with it. It
+belongs here because it is a published, contributed fact about an upstream, and because
+without it every request to a GraphQL API is `POST /graphql` and method-and-path say
+nothing about what the request does.
 
 ### `[[adapter.<name>.auth]]`
 
@@ -84,6 +91,44 @@ Set `streaming = "unsupported"` only if redaction genuinely cannot be guaranteed
 upstream. The relay then refuses to stream it rather than passing bytes it has not
 inspected. It should be rare: streamed bodies are handled with a boundary-overlap window,
 so a credential split across chunks is still caught.
+
+### `[[adapter.<name>.capture]]`
+
+Where a response hands back a credential that did not exist before. Repeat for each.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `path` | yes | Slot path to the value, in the grammar below |
+| `adapter` | yes | The adapter the captured credential will be **used** with |
+| `label` | yes | What to call it where a person will read it |
+
+```toml
+[[adapter.supabase.capture]]
+path = "$.service_role_key"
+adapter = "supabase-data"
+label = "Supabase service role key"
+```
+
+An agent that asks a provider for a new API key receives a real one in the response. It
+has never been seen before, so nothing can recognise it and redaction cannot help. A
+capture says where it will be: the relay lifts the value out, takes custody of it, and
+writes a handle in its place. The agent receives `ref_…` where the secret was and can pass
+that handle straight into the next call, where substitution puts the real value back.
+
+`adapter` is usually **not** the adapter declaring the capture. A Supabase service-role key
+is issued by the management API and then spent against the project's own host, so filing it
+under its minter would broker it to the wrong upstream. The named adapter must exist in the
+same file; parsing fails otherwise, because the alternative is discovering it while holding
+a freshly captured secret with nowhere to put it.
+
+There is no request matcher, deliberately: a capture fires when its `path` is present in a
+response body and not otherwise. A response without that field is not one worth capturing
+from, so scoping by method and path as well would be a second place to get a rule wrong for
+no benefit.
+
+**Declaring a capture does not enable it.** Whether a given request may take custody of a
+credential is a scope decision, and the default is no — being allowed to call an endpoint is
+not being allowed to mint a durable credential in someone's account.
 
 ## Slot paths
 

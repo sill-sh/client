@@ -18,6 +18,11 @@ schema_version = 1
 
 [adapter.railway]
 upstream = "backboard.railway.com"
+# Backboard is GraphQL, so every request is `POST /graphql` and method-and-path says
+# nothing about what it does. Declaring it is what lets the scope engine read the document
+# and tell a deployment from a `projectDelete` — and what puts the destructive-verb guard
+# in front of a credential nobody has written a policy for.
+protocol = "graphql"
 description = "Railway Backboard GraphQL"
 class = 2
 

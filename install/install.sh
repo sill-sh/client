@@ -2,7 +2,7 @@
 #
 # Install sill — https://sill.sh
 #
-#     curl sill.sh | sh
+#     curl -fsSL https://sill.sh/install.sh | sh
 #
 # If you are reading this before piping it into a shell, that is the right instinct.
 # Here is everything the script does, in order:
@@ -152,9 +152,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'cleanup; exit 130' INT
 trap 'cleanup; exit 143' TERM HUP
-# PIPE matters more than it looks: `curl sill.sh | sh | head` closes stdout early, and an
-# untrapped SIGPIPE kills the shell without running the EXIT trap, leaving a downloaded
-# tarball in the temporary directory.
+# PIPE matters more than it looks: piping this script's output into `head` closes stdout
+# early, and an untrapped SIGPIPE kills the shell without running the EXIT trap, leaving
+# a downloaded tarball in the temporary directory.
 trap 'cleanup; exit 141' PIPE
 
 # --- where the binary goes -----------------------------------------------------------
@@ -262,7 +262,7 @@ else
         err ""
         err "Unauthenticated API requests are rate limited per IP address, so this can"
         err "also mean you have simply made too many. Name a version to skip the lookup:"
-        err "    curl sill.sh | SILL_VERSION=0.1.0 sh"
+        err "    curl -fsSL https://sill.sh/install.sh | SILL_VERSION=0.1.0 sh"
         exit 1
     }
     # Splitting on commas first keeps this from matching some other field's value if the
@@ -274,7 +274,7 @@ else
         err "the GitHub API replied, but the response had no tag_name in it."
         err ""
         err "Name a version to skip the lookup:"
-        err "    curl sill.sh | SILL_VERSION=0.1.0 sh"
+        err "    curl -fsSL https://sill.sh/install.sh | SILL_VERSION=0.1.0 sh"
         exit 1
     fi
 fi
@@ -384,7 +384,7 @@ mkdir -p "$install_dir" 2>/dev/null || true
     err "$install_dir is not writable by you."
     err ""
     err "This script does not use sudo. Choose a directory you own instead:"
-    err "    curl sill.sh | SILL_INSTALL_DIR=\$HOME/bin sh"
+    err "    curl -fsSL https://sill.sh/install.sh | SILL_INSTALL_DIR=\$HOME/bin sh"
     exit 1
 }
 

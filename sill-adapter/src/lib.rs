@@ -90,6 +90,15 @@ pub struct Adapter {
     #[serde(default)]
     pub class: Option<u8>,
 
+    /// What the upstream speaks on the wire.
+    ///
+    /// A property of the API, not of any policy written against it: Railway's Backboard
+    /// is GraphQL whether or not anyone has restricted what an agent may do with it. It
+    /// lives here because the adapter is where a published, contributed fact about an
+    /// upstream belongs — and because the relay needs it before a policy exists.
+    #[serde(default)]
+    pub protocol: Protocol,
+
     /// Every slot that may carry the credential. Searched in declaration order.
     ///
     /// More than one entry is normal: a provider that accepts either a header or a query
@@ -100,10 +109,37 @@ pub struct Adapter {
     #[serde(default)]
     pub response: ResponsePolicy,
 
+    /// Positions in a response body that carry a *new* credential the relay should take
+    /// custody of. See [`Capture`].
+    #[serde(default)]
+    pub capture: Vec<Capture>,
+
     /// Headers to forward verbatim that would otherwise be normalised away. Notion's
     /// `Notion-Version` is the canonical case — dropping it changes the API's behaviour.
     #[serde(default)]
     pub preserve_headers: Vec<String>,
+}
+
+/// The wire protocol an upstream speaks.
+///
+/// Deliberately a small closed set rather than a free string: an unrecognised value would
+/// deserialise into "something", and the safest reading of "something" — treat it as plain
+/// HTTP — is also the one that silently stops reading request bodies. `deny_unknown_fields`
+/// covers misspelled keys; this covers misspelled values.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Protocol {
+    /// Plain HTTP. Method and path say what the request does.
+    #[default]
+    Http,
+    // Spelled out: `rename_all` would derive `graph_ql` and `json_rpc`, and this is a
+    // published format that contributors write by hand.
+    #[serde(rename = "graphql")]
+    GraphQl,
+    #[serde(rename = "grpc")]
+    Grpc,
+    #[serde(rename = "jsonrpc")]
+    JsonRpc,
 }
 
 /// A place a credential can be carried.
@@ -156,6 +192,51 @@ pub struct ResponsePolicy {
     pub streaming: StreamingPolicy,
 }
 
+/// Where a response hands back a credential that did not exist before.
+///
+/// §12 lists this as a residual risk with no mitigation: "Agent calls STS, receives a
+/// fresh token in a response body. Real, never seen before, unredactable." Redaction
+/// cannot help — there is nothing to match against, because the value is new.
+///
+/// So the relay takes custody instead. It lifts the value out, stores it, and writes a
+/// handle into the response in its place. The agent receives `ref_…` where the secret
+/// was, and can pass that handle straight into the next call — `fly secrets set
+/// DATABASE_URL=ref_…` — where outbound substitution puts the real value back. Neither
+/// value is ever in the agent's context.
+///
+/// # Why there is no request matcher here
+///
+/// A capture fires when its `path` is present in a response body, and not otherwise. It
+/// could have been scoped by method and path as well, but that would be a second place to
+/// get a rule wrong for no benefit: a response that does not contain `$.service_role_key`
+/// is not a response we would have captured from anyway. It also costs nothing, because
+/// bodies from an adapter declaring `redact` are already parsed.
+///
+/// # This is a declaration, not a permission
+///
+/// Declaring a capture does not enable it. The scope engine decides whether a given
+/// request may take custody of a credential, and the default is no — an agent allowed to
+/// call an endpoint is not thereby allowed to mint durable credentials in someone's
+/// account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Capture {
+    /// Where the credential appears, in the same restricted grammar `redact` uses.
+    pub path: String,
+
+    /// The adapter the captured credential will be *used* with — which is usually not the
+    /// adapter that minted it. A Supabase service-role key is issued by the management
+    /// API and then used against the project's own host, so a captured credential filed
+    /// under its minter would be brokered to the wrong upstream.
+    pub adapter: String,
+
+    /// What to call it where a person will read it. "Supabase service role key", not
+    /// `$.service_role_key` — the dashboard has to show what we are holding in words
+    /// somebody recognises, or §8's promise that we are not a secrets store is
+    /// unverifiable in practice.
+    pub label: String,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StreamingPolicy {
@@ -181,6 +262,30 @@ impl AdapterFile {
         for (name, adapter) in &file.adapters {
             adapter.validate(name)?;
         }
+
+        // A capture names the adapter its credential will be brokered through, and that
+        // adapter has to exist. Checked after every adapter is parsed rather than inside
+        // `validate`, because the target is frequently declared *below* the capture that
+        // names it and an ordering-dependent error would be a puzzle.
+        //
+        // Failing here rather than at capture time matters: the alternative is discovering
+        // it at the moment we are holding a freshly captured secret with nowhere to file
+        // it, which is the worst possible time.
+        for (name, adapter) in &file.adapters {
+            for capture in &adapter.capture {
+                if !file.adapters.contains_key(&capture.adapter) {
+                    return Err(AdapterError::Invalid {
+                        adapter: name.to_string(),
+                        message: format!(
+                            "capture `{}` files its credential under adapter `{}`, which \
+                             this file does not define",
+                            capture.label, capture.adapter
+                        ),
+                    });
+                }
+            }
+        }
+
         Ok(file)
     }
 }
@@ -223,6 +328,27 @@ impl Adapter {
                     source,
                 })?;
             }
+        }
+
+        for capture in &self.capture {
+            if capture.adapter.is_empty() {
+                return Err(invalid(
+                    "a capture must name the adapter its credential will be used with; \
+                     without one there is no upstream to broker it to and the capture \
+                     would take custody of a secret nobody could spend",
+                ));
+            }
+            if capture.label.is_empty() {
+                return Err(invalid(
+                    "a capture must carry a label — it is what a person reads in the list \
+                     of credentials we hold on their behalf",
+                ));
+            }
+            SlotPath::parse(&capture.path).map_err(|source| AdapterError::SlotPath {
+                adapter: name.to_string(),
+                path: capture.path.clone(),
+                source,
+            })?;
         }
 
         for path in &self.response.redact {

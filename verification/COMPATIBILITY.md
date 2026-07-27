@@ -9,6 +9,10 @@ you should get the same table.
 
 **Last run: 2026-07-26 · macOS 27.0 arm64 · Node 26.5.0 · Python 3.13**
 
+**Corrected 2026-07-27** from a brokered run in a real Claude Code sandbox: the flyctl and
+`gh` rows are Class 2, not Class 1. Both have an endpoint override that cannot carry a
+session credential, which is a redirect without authentication rather than a working one.
+
 ---
 
 ## How to read this
@@ -32,8 +36,8 @@ cheaper and cannot be defeated by a TLS change.
 
 | Tool | Version tested | Runtime | Class | Variable | Also works |
 |---|---|---|---|---|---|
-| **flyctl** | 0.4.74 | Go | **1** | `FLY_API_BASE_URL` | — |
-| **GitHub CLI** | 2.87.3 | Go | **1** | `GH_HOST` | — |
+| **flyctl** | 0.4.74 | Go | **2** ⚠ | `FLY_API_BASE_URL` covers GraphQL only | `SSL_CERT_FILE` (Linux). Class 3 on macOS — see note |
+| **GitHub CLI** | 2.87.3 | Go | **2** ⚠ | `GH_HOST` cannot carry a session | `SSL_CERT_FILE` (Linux). Class 3 on macOS |
 | **Wrangler** | 4.114.0 | Node | **1** | `CLOUDFLARE_API_BASE_URL` | `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` |
 | **Sentry CLI** | 3.6.2 | Rust / libcurl | **1** | `SENTRY_URL` | `CURL_CA_BUNDLE`, `SSL_CERT_FILE` |
 | **OpenAI SDK** | py 2.48.0 / node 6.x | Python, Node | **1** | `OPENAI_BASE_URL` | see runtime rows |
@@ -93,10 +97,23 @@ tested, including with a correct OpenSSL `c_rehash` layout. Set both; rely on th
 **The Supabase CLI is not a Go program.** The shipped binary is Bun 1.3.13 with vendored
 BoringSSL. This is why it honors `SSL_CERT_FILE` on macOS when Go CLIs do not.
 
-**flyctl is four endpoints, not one.** `FLY_API_BASE_URL` covers GraphQL only.
-A deploy also uses `FLY_FLAPS_BASE_URL` (`api.machines.dev`) and pushes an image to a
-registry with different auth. Also override `FLY_METRICS_BASE_URL` and
-`FLY_SYNTHETICS_BASE_URL` if you want the full surface.
+**flyctl is four endpoints, not one, and only one of them can be brokered by base URL.**
+Measured in a real cloud sandbox rather than inferred (F11):
+
+- `FLY_API_BASE_URL` keeps a path prefix and brokers GraphQL. Two allowed `api.fly.io`
+  requests in the audit log confirm it.
+- `FLY_FLAPS_BASE_URL` **drops the path**, so the Machines API leg arrives with no session
+  and is refused. There is nowhere to put the second factor, exactly as with `GH_HOST`.
+- The image push uses a registry with Docker auth, which is not brokered at all.
+- `FLY_METRICS_BASE_URL` and `FLY_SYNTHETICS_BASE_URL` exist if you want the full surface.
+
+So a deploy configured only by base URL brokers *half* of itself, and the half that fails
+fails as a **Fly** authentication error, because the handle reaches Fly as a token. That is
+worse than a clean failure: the working half is evidence the configuration is right. Use
+the proxy path for flyctl, which on macOS means it cannot be brokered at all.
+
+This row said Class 1 until the sandbox run. The `note` in `tools.toml` had described the
+extra endpoints correctly since M0 — in prose, where it constrained nothing.
 
 **Tools phone home to hosts you did not expect.** If you run behind an egress allowlist,
 budget for these — each one was observed during testing, and a blocked one can stall the

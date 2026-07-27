@@ -44,10 +44,30 @@ impl Finding {
                 }
             }
             Class::CaInjection => {
-                env.insert(
-                    "HTTPS_PROXY".into(),
-                    format!("http://{session}@{}", host_of(endpoint)),
-                );
+                // `https://`, not `http://`, and this is measured rather than tidy: the
+                // relay terminates TLS at the edge, so a plaintext CONNECT to :443 is
+                // aborted before it reaches us. `curl -x http://…` fails with "Proxy
+                // CONNECT aborted" against the deployed relay, and every Class 2 paste
+                // block said `http://` until someone tried it.
+                //
+                // It is also the better scheme regardless. The session credential rides in
+                // `Proxy-Authorization` on the CONNECT, and over `http://` that is in
+                // clear on the wire to anyone between the agent and us.
+                // Both cases, and this is a silent-bypass fix rather than belt and braces.
+                //
+                // curl and libcurl prefer **lowercase** `https_proxy` over `HTTPS_PROXY`;
+                // Go reads the uppercase one. A cloud agent sandbox that already proxies
+                // its own egress sets the lowercase form, so a paste block that emits only
+                // uppercase leaves curl quietly using the sandbox's proxy while flyctl uses
+                // ours. Measured: in the same shell, `curl` verified Fly's own certificate
+                // and never touched the relay, while flyctl did.
+                //
+                // That is exactly the failure §M2 calls the top operational risk — the
+                // configuration looks applied and half the tools ignore it — and it is
+                // worse here than an outright error, because the request still succeeds.
+                let proxy = format!("https://{session}@{}", host_of(endpoint));
+                env.insert("HTTPS_PROXY".into(), proxy.clone());
+                env.insert("https_proxy".into(), proxy);
                 for var in &self.ca_vars {
                     env.insert(var.clone(), "$SILL_CA".into());
                 }
@@ -131,24 +151,34 @@ pub fn resolve_class(
     // authentication. Such a tool falls back to the proxy path — and if that is also
     // unavailable, it cannot be brokered here at all. Reporting it as Class 1 would hand
     // someone a variable that redirects traffic the relay then refuses.
-    let host_only =
-        !tool.base_url_vars.is_empty() && !tool.base_url_vars.iter().any(|v| v.carries_session);
+    // `any`, not `all`. A tool whose overrides *mostly* carry the session is the worst
+    // case, not an acceptable one: flyctl brokers its GraphQL through FLY_API_BASE_URL and
+    // sends Machines API traffic straight past the relay, so a deploy half-happens and the
+    // failure reads as a Fly auth error rather than a configuration one (F11). Emitting
+    // Class 1 for that hands someone a paste block that silently does half the job.
+    let host_only = tool.base_url_vars.iter().any(|v| !v.carries_session);
 
     if class == Class::BaseUrl && host_only {
-        let names: Vec<_> = tool.base_url_vars.iter().map(|v| v.var.as_str()).collect();
+        // Only the overrides that fail. flyctl has two and one of them works, and naming
+        // the working one would send someone to change the variable that is already right.
+        let names: Vec<_> = tool
+            .base_url_vars
+            .iter()
+            .filter(|v| !v.carries_session)
+            .map(|v| v.var.as_str())
+            .collect();
         if ca_works {
             class = Class::CaInjection;
             reason = Some(format!(
-                "{} takes a bare hostname, so it has nowhere to carry the session \
-                 credential. Use the proxy path instead.",
+                "{} cannot carry the session credential, so requests through it reach the \
+                 relay unauthenticated. Use the proxy path instead.",
                 names.join(" / ")
             ));
         } else {
             class = Class::Bypass;
             reason = Some(format!(
-                "{} takes a bare hostname and cannot carry the session credential, and no \
-                 CA variable works for {} on {os}. There is no configuration that brokers \
-                 this here.",
+                "{} cannot carry the session credential, and no CA variable works for {} \
+                 on {os}. There is no configuration that brokers this here.",
                 names.join(" / "),
                 tool.runtime
             ));
@@ -387,7 +417,7 @@ mod tests {
         let env = finding(Class::CaInjection).env_advice("https://relay.sill.sh", "sess_live_x");
         assert_eq!(
             env.get("HTTPS_PROXY").unwrap(),
-            "http://sess_live_x@relay.sill.sh"
+            "https://sess_live_x@relay.sill.sh"
         );
         assert_eq!(env.get("NODE_EXTRA_CA_CERTS").unwrap(), "$SILL_CA");
         assert!(
@@ -449,7 +479,9 @@ mod resolution {
             Class::CaInjection,
             "gh should use the proxy path on Linux"
         );
-        assert!(why_linux.unwrap().contains("bare hostname"));
+        let why = why_linux.unwrap();
+        assert!(why.contains("GH_HOST"), "{why}");
+        assert!(why.contains("cannot carry the session credential"), "{why}");
 
         let (macos, why_macos) = resolve_class(&catalog, &gh, "macos", None);
         assert_eq!(macos, Class::Bypass);
@@ -457,19 +489,37 @@ mod resolution {
         assert!(why.contains("no CA variable works"), "{why}");
     }
 
-    /// flyctl's override is a full URL, so it carries the session and stays Class 1 on
-    /// both platforms — the Go/macOS rule must not catch it.
+    /// flyctl is not Class 1, and this test used to assert that it was.
+    ///
+    /// F11: measured in a real sandbox, `FLY_API_BASE_URL` keeps the `/s/<session>/`
+    /// prefix and brokers GraphQL — two allowed rows in the audit log say so.
+    /// `FLY_FLAPS_BASE_URL` does not, so the Machines API leg arrives with no session and
+    /// is refused. A deploy needs both.
+    ///
+    /// One override working is the dangerous case, not a partially good one: it produces a
+    /// paste block that brokers half a deploy and fails the other half as a *Fly* auth
+    /// error, which sends whoever is debugging it to the wrong vendor. So a tool with any
+    /// override that cannot carry the session falls back to the proxy path, and on Go/macOS
+    /// — where no CA variable works — that is Class 3 with the reason spelled out.
     #[test]
-    fn flyctl_stays_class_one_on_both_platforms() {
+    fn flyctl_is_not_class_one_because_its_second_override_drops_the_path() {
         let catalog = Catalog::load().unwrap();
         let flyctl = tool_named(&catalog, "flyctl");
-        for os in ["macos", "linux"] {
-            assert_eq!(
-                resolve_class(&catalog, &flyctl, os, None).0,
-                Class::BaseUrl,
-                "flyctl should stay Class 1 on {os}"
-            );
-        }
+
+        let (linux, why_linux) = resolve_class(&catalog, &flyctl, "linux", None);
+        assert_eq!(linux, Class::CaInjection, "Go reads SSL_CERT_FILE on Linux");
+        let why = why_linux.expect("a tool that moved off its base row must say why");
+        assert!(
+            why.contains("FLY_FLAPS_BASE_URL"),
+            "the reason has to name the variable that fails, not the one that works: {why}"
+        );
+        assert!(
+            !why.contains("FLY_API_BASE_URL"),
+            "naming the override that works would send someone to change the wrong thing: {why}"
+        );
+
+        let (macos, _) = resolve_class(&catalog, &flyctl, "macos", None);
+        assert_eq!(macos, Class::Bypass, "no CA variable works for Go on macOS");
     }
 
     #[test]

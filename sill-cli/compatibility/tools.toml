@@ -23,6 +23,33 @@
 
 schema_version = 1
 
+# The platforms the published matrix has a column for, and what each column is worth.
+#
+# `evidence` is the load-bearing field. A derived answer rendered in the same table as a
+# measured one is indistinguishable from evidence, and this project's pitch is that the
+# table *is* evidence — so the distinction has to be data the site is forced to render,
+# not a caveat at the bottom of a page. COMPATIBILITY.md already says this in prose;
+# putting it here is what makes the site say it too.
+#
+# Windows has no row at all. Nothing has ever been measured there and no runtime profile
+# describes it, so a derived column would be a guess wearing a table cell.
+
+[[platform]]
+id = "macos"
+name = "macOS"
+evidence = "measured"
+note = "Every row measured against a real client through an intercepting proxy."
+
+[[platform]]
+id = "linux"
+name = "Linux"
+evidence = "derived"
+note = """\
+Derived from the runtime profiles and vendor source, not measured. The Go rows are the \
+ones that differ, and Linux is where cloud agent sandboxes actually run — so this column \
+matters more than its evidence currently supports. It becomes `measured` when the \
+harness runs the CLIs in CI."""
+
 # --- Class 1: a documented endpoint override -----------------------------------------
 
 [[tool]]
@@ -32,7 +59,14 @@ binary = "flyctl"
 runtime = "go"
 class = 1
 verified = "0.4.74"
-base_url_vars = [{ var = "FLY_API_BASE_URL", template = "{endpoint}/s/{session}" }]
+# Measured in a real Claude Code sandbox, not inferred: FLY_API_BASE_URL keeps the path,
+# and two brokered GraphQL calls appear in the audit log to prove it. FLY_FLAPS_BASE_URL
+# does not — the Machines API request arrived at the relay with the `/s/<session>/` prefix
+# gone, which is F1 in a second costume. See F11.
+base_url_vars = [
+    { var = "FLY_API_BASE_URL", template = "{endpoint}/s/{session}" },
+    { var = "FLY_FLAPS_BASE_URL", template = "{endpoint}", carries_session = false },
+]
 token_var = "FLY_API_TOKEN"
 bypass_upstream = "api.fly.io"
 note = """\

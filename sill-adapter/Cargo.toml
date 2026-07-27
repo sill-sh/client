@@ -1,6 +1,6 @@
 [package]
 name = "sill-adapter"
-version = "0.1.0"
+version = "0.2.0"
 description = "The Sill adapter format: where a credential lives in a request, and what must never come back out."
 license = "MIT"
 readme = "README.md"

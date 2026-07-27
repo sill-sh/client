@@ -8,6 +8,7 @@ mod ca;
 mod catalog;
 mod detect;
 mod doctor;
+mod matrix;
 
 use std::path::PathBuf;
 
@@ -55,7 +56,16 @@ enum Command {
     },
 
     /// List everything the catalogue knows, installed or not.
-    Catalog,
+    Catalog {
+        /// Emit the catalogue as JSON, with each tool's class already resolved per
+        /// platform.
+        ///
+        /// This is what generates the published matrix. The resolution happens here so
+        /// the site cannot classify anything itself, and therefore cannot disagree with
+        /// `doctor`.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -67,7 +77,16 @@ fn main() -> anyhow::Result<()> {
             print!("{}", doctor::report(&catalog, &cli.endpoint));
         }
 
-        Command::Catalog => {
+        Command::Catalog { json: true } => {
+            // Pretty, because this is checked into the site's repository and a one-line
+            // file makes every catalogue change an unreviewable diff.
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&matrix::export(&catalog))?
+            );
+        }
+
+        Command::Catalog { json: false } => {
             println!(
                 "Base classifications. Class depends on the platform and runtime, so run\n\
                  `sill doctor` for what applies on this machine.\n"
